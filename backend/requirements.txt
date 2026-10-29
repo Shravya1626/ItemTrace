@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic[email]
+PyJWT
+pwdlib[argon2]
+python-dotenv
+Pillow
+scikit-learn
+sentence-transformers
+python-multipart
+psycopg2-binary
