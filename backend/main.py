@@ -75,11 +75,20 @@ app.add_middleware(
 
 bearer_scheme = HTTPBearer()
 
-# Sentence-BERT semantic similarity model.
-text_model = SentenceTransformer(
-    
-    "sentence-transformers/all-MiniLM-L6-v2"
-)
+# Load Sentence-BERT only when text matching is needed.
+text_model = None
+
+
+def get_text_model():
+    global text_model
+
+    if text_model is None:
+        text_model = SentenceTransformer(
+            "sentence-transformers/all-MiniLM-L6-v2",
+            device="cpu"
+        )
+
+    return text_model
 # -------------------- IMAGE UPLOAD CONFIGURATION --------------------
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
@@ -506,7 +515,7 @@ def text_similarity(
         return 1.0
 
     try:
-        embeddings = text_model.encode(
+        embeddings = get_text_model().encode(
             [a, b],
             convert_to_tensor=False,
             normalize_embeddings=True,
