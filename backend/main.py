@@ -16,7 +16,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
-from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from auth import (
@@ -83,6 +82,8 @@ def get_text_model():
     global text_model
 
     if text_model is None:
+        from sentence_transformers import SentenceTransformer
+
         text_model = SentenceTransformer(
             "sentence-transformers/all-MiniLM-L6-v2",
             device="cpu"
