@@ -78,10 +78,17 @@ bearer_scheme = HTTPBearer()
 text_model = None
 
 
+
+import logging
+
+logger = logging.getLogger("itemtrace.matching")
+
 def get_text_model():
     global text_model
 
     if text_model is None:
+        logger.info("MATCH DEBUG: Starting Sentence-BERT model loading")
+
         from sentence_transformers import SentenceTransformer
 
         text_model = SentenceTransformer(
@@ -89,7 +96,10 @@ def get_text_model():
             device="cpu"
         )
 
+        logger.info("MATCH DEBUG: Sentence-BERT model loaded successfully")
+
     return text_model
+
 # -------------------- IMAGE UPLOAD CONFIGURATION --------------------
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
@@ -1060,8 +1070,30 @@ def discover_matches(
             ):
                 continue
 
-            factors = calculate_match(lost, found)
+            try:
+                print(
+                    f"MATCH DEBUG: Comparing lost item {lost.id} "
+                    f"with found item {found.id}",
+                    flush=True,
+                )
 
+                factors = calculate_match(lost, found)
+
+                print(
+                    f"MATCH DEBUG: Calculation successful. "
+                    f"Score = {factors['score']}",
+                    flush=True,
+                )
+
+            except Exception:
+                import traceback
+
+                print(
+                    "MATCH DEBUG: calculate_match FAILED",
+                    flush=True,
+                )
+                traceback.print_exc()
+                raise
             # Exclude matches with a main-colour conflict.
             if factors["conflict_penalty"] > 0:
                 continue
