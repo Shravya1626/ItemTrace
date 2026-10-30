@@ -17,6 +17,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.feature_extraction.text import TfidfVectorizer
 
 from auth import (
     ALGORITHM,
@@ -73,32 +74,10 @@ app.add_middleware(
 )
 
 bearer_scheme = HTTPBearer()
-
-# Load Sentence-BERT only when text matching is needed.
-text_model = None
-
-
-
+# TF-IDF is used for lightweight text matching.
 import logging
 
 logger = logging.getLogger("itemtrace.matching")
-
-def get_text_model():
-    global text_model
-
-    if text_model is None:
-        logger.info("MATCH DEBUG: Starting Sentence-BERT model loading")
-
-        from sentence_transformers import SentenceTransformer
-
-        text_model = SentenceTransformer(
-            "sentence-transformers/all-MiniLM-L6-v2",
-            device="cpu"
-        )
-
-        logger.info("MATCH DEBUG: Sentence-BERT model loaded successfully")
-
-    return text_model
 
 # -------------------- IMAGE UPLOAD CONFIGURATION --------------------
 
@@ -512,7 +491,8 @@ def text_similarity(
     text_a: str | None,
     text_b: str | None,
 ) -> float:
-    """Combine semantic similarity with distinctive word overlap."""
+    """Calculate text similarity using TF-IDF and cosine similarity."""
+
     if not text_a or not text_b:
         return 0.0
 
@@ -526,50 +506,45 @@ def text_similarity(
         return 1.0
 
     try:
-        embeddings = get_text_model().encode(
-            [a, b],
-            convert_to_tensor=False,
-            normalize_embeddings=True,
+        vectorizer = TfidfVectorizer(
+            ngram_range=(1, 2),
+            stop_words="english",
         )
 
-        cosine = float(
+        tfidf_matrix = vectorizer.fit_transform([a, b])
+
+        tfidf_score = float(
             cosine_similarity(
-                [embeddings[0]],
-                [embeddings[1]],
+                tfidf_matrix[0:1],
+                tfidf_matrix[1:2],
             )[0][0]
-        )
-
-        # Calibrate cosine similarity instead of treating every
-        # positive cosine score as strong evidence.
-        semantic_score = max(
-            0.0,
-            min(1.0, (cosine - 0.20) / 0.65),
         )
 
         words_a = set(a.split())
         words_b = set(b.split())
 
-        # Jaccard overlap gives credit to shared descriptive words.
         union = words_a | words_b
+
         lexical_score = (
             len(words_a & words_b) / len(union)
             if union
             else 0.0
         )
 
-        return max(
-            0.0,
-            min(
-                1.0,
-                0.70 * semantic_score
-                + 0.30 * lexical_score,
-            ),
+        final_score = (
+            0.70 * tfidf_score
+            + 0.30 * lexical_score
         )
 
-    except Exception as exc:
-        print(f"Text similarity error: {exc}")
-        raise
+        return max(0.0, min(1.0, final_score))
 
+    except ValueError:
+        # Handles descriptions with no usable TF-IDF vocabulary.
+        return 0.0
+
+    except Exception as exc:
+        logger.exception("Text similarity error: %s", exc)
+        raise
 
 def normalize_verification_answer(value: str) -> str:
     """Normalize answers while preserving non-English letters and punctuation."""
@@ -1197,7 +1172,7 @@ def discover_matches(
     return {
         "message": "Potential lost-and-found matches",
         "matching_method": (
-            "Sentence-BERT semantic text, normalized metadata, "
+            "TF-IDF text similarity, normalized metadata, "
             "and visual image similarity when both photos are available"
         ),
         "total_matches": len(matches),
