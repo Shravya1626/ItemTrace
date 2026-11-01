@@ -856,43 +856,36 @@ function App() {
     }
   }
 
-  async function submitOwnerDecision(id, decision) {
-    const collectionPlace = (ownerDecisions[id]?.collection_place || "").trim();
-    if (decision === "approved" && collectionPlace.length < 3) {
-      setMessage("Enter the exact collection place and time before accepting the claim.");
-      return;
-    }
-    setBusy(true);
-    setMessage("");
-    try {
-      const data = await apiRequest(`/verifications/${id}/owner-decision`, {
-        method: "POST",
-        body: JSON.stringify({ decision, collection_place: decision === "approved" ? collectionPlace : null }),
-      });
-      setMessage(data.message || "Claim decision saved.");
-      await loadOwnerVerifications();
-    } catch (error) {
-      handleApiError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  
   async function submitClaimantAnswer(id) {
     const answer = (ownerAnswers[id] || "").trim();
+
     if (!answer) {
-      setMessage("Enter your answer before submitting.");
+      setMessage("Please enter your answer.");
       return;
     }
+
     setBusy(true);
     setMessage("");
+
     try {
-      const data = await apiRequest(`/verifications/${id}/claimant-answer`, {
-        method: "POST",
-        body: JSON.stringify({ claimant_answer: answer }),
-      });
-      setOwnerAnswers((current) => ({ ...current, [id]: "" }));
-      setMessage(data.message || "Your answer has been checked and your claim status has been updated.");
+      const data = await apiRequest(
+        `/verifications/${id}/claimant-answer`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            claimant_answer: answer,
+          }),
+        }
+      );
+
+      setOwnerAnswers((current) => ({
+        ...current,
+        [id]: "",
+      }));
+
+      setMessage(data.message || "Answer submitted successfully.");
+
       await loadMyVerifications();
     } catch (error) {
       handleApiError(error);
@@ -900,6 +893,65 @@ function App() {
       setBusy(false);
     }
   }
+
+
+  async function submitOwnerDecision(id, decision) {
+  const details = ownerDecisions[id] || {};
+
+  const collectionPlace = (details.collection_place || "").trim();
+  const collectionDate = details.collection_date || "";
+  const collectionTime = details.collection_time || "";
+
+  if (decision === "approved") {
+    if (!collectionPlace || !collectionDate || !collectionTime) {
+      setMessage("Enter the collection place, date, and time before accepting the claim.");
+      return;
+    }
+
+    if (collectionPlace.length < 3) {
+      setMessage("Enter a valid collection place.");
+      return;
+    }
+  }
+
+  setBusy(true);
+  setMessage("");
+
+  try {
+    const data = await apiRequest(
+      `/verifications/${id}/owner-decision`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          collection_place:
+            decision === "approved" ? collectionPlace : null,
+          collection_date:
+            decision === "approved" ? collectionDate : null,
+          collection_time:
+            decision === "approved" ? collectionTime : null,
+        }),
+      }
+    );
+
+    setMessage(data.message || "Claim decision saved.");
+
+    setOwnerDecisions((current) => ({
+      ...current,
+      [id]: {
+        collection_place: "",
+        collection_date: "",
+        collection_time: "",
+      },
+    }));
+
+    await loadOwnerVerifications();
+  } catch (error) {
+    handleApiError(error);
+  } finally {
+    setBusy(false);
+  }
+}
 
   function statusLabel(status) {
 
@@ -1078,27 +1130,91 @@ function App() {
         )}
 
         {canOwnerDecide && (
-          <div className="match-item">
-            <p><strong>Correct answer confirmed.</strong> Decide whether to hand over the item.</p>
-            <label>
-              Collection place and time (required to accept)
-              <input
-                type="text"
-                value={ownerDecisions[request.id]?.collection_place || ""}
-                onChange={(event) => setOwnerDecisions((current) => ({
-                  ...current,
-                  [request.id]: { ...current[request.id], collection_place: event.target.value },
-                }))}
-                placeholder="Example: MCE library entrance, 2:30 PM"
-                maxLength={500}
-              />
-            </label>
-            <div className="notification-page-actions">
-              <button type="button" className="primary-button" disabled={busy} onClick={() => submitOwnerDecision(request.id, "approved")}>Accept claim and notify claimant</button>
-              <button type="button" className="secondary-button" disabled={busy} onClick={() => submitOwnerDecision(request.id, "rejected")}>Reject claim</button>
-            </div>
-          </div>
-        )}
+  <div className="match-item">
+    <p>
+      <strong>Review the claimant's answer.</strong>
+      {" "}You can now approve or reject this ownership claim.
+    </p>
+
+    <label>
+      Collection place
+      <input
+        type="text"
+        value={ownerDecisions[request.id]?.collection_place || ""}
+        onChange={(event) =>
+          setOwnerDecisions((current) => ({
+            ...current,
+            [request.id]: {
+              ...current[request.id],
+              collection_place: event.target.value,
+            },
+          }))
+        }
+        placeholder="Example: Main entrance of the building"
+        maxLength={500}
+      />
+    </label>
+
+    <label>
+      Collection date
+      <input
+        type="date"
+        value={ownerDecisions[request.id]?.collection_date || ""}
+        min={new Date().toISOString().slice(0, 10)}
+        onChange={(event) =>
+          setOwnerDecisions((current) => ({
+            ...current,
+            [request.id]: {
+              ...current[request.id],
+              collection_date: event.target.value,
+            },
+          }))
+        }
+      />
+    </label>
+
+    <label>
+      Collection time
+      <input
+        type="time"
+        value={ownerDecisions[request.id]?.collection_time || ""}
+        onChange={(event) =>
+          setOwnerDecisions((current) => ({
+            ...current,
+            [request.id]: {
+              ...current[request.id],
+              collection_time: event.target.value,
+            },
+          }))
+        }
+      />
+    </label>
+
+    <p className="match-warning">
+      Collection details will be shared with the claimant only after approval.
+    </p>
+
+    <div className="notification-page-actions">
+      <button
+        type="button"
+        className="primary-button"
+        disabled={busy}
+        onClick={() => submitOwnerDecision(request.id, "approved")}
+      >
+        Accept claim and notify claimant
+      </button>
+
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={busy}
+        onClick={() => submitOwnerDecision(request.id, "rejected")}
+      >
+        Reject claim
+      </button>
+    </div>
+  </div>
+)}
 
       </article>
 

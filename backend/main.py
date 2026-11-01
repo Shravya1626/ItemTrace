@@ -1,5 +1,6 @@
 ﻿
-from datetime import datetime
+from datetime import datetime, date, time
+import json
 import re
 import unicodedata
 import uuid
@@ -135,6 +136,8 @@ class OwnerQuestionRequest(BaseModel):
 class OwnerDecisionRequest(BaseModel):
     decision: str = Field(pattern="^(approved|rejected)$")
     collection_place: str | None = Field(default=None, min_length=3, max_length=500)
+    collection_date: date | None = None
+    collection_time: time | None = None
 
 
 class ClaimantAnswerRequest(BaseModel):
@@ -561,11 +564,41 @@ def normalize_verification_answer(value: str) -> str:
     return " ".join(value.split())
 
 
+def get_verification_metadata(note: str | None) -> dict:
+    """Read verification workflow metadata stored in admin_notes."""
+    if not note:
+        return {}
+
+    try:
+        data = json.loads(note)
+        if isinstance(data, dict):
+            return data
+    except (ValueError, TypeError):
+        pass
+
+    # Support collection notes created by the older version.
+    if note.startswith("COLLECTION_PLACE::"):
+        return {"collection_place": note.split("::", 1)[1]}
+
+    return {}
+
+
+def save_verification_metadata(request, **updates):
+    metadata = get_verification_metadata(request.admin_notes)
+    metadata.update(updates)
+    request.admin_notes = json.dumps(metadata)
+
+
 def collection_place_from_note(note: str | None) -> str | None:
-    """Read the collection place saved before the claimant answers."""
-    if not note or not note.startswith("COLLECTION_PLACE::"):
-        return None
-    return note.split("::", 1)[1]
+    return get_verification_metadata(note).get("collection_place")
+
+
+def collection_date_from_note(note: str | None) -> str | None:
+    return get_verification_metadata(note).get("collection_date")
+
+
+def collection_time_from_note(note: str | None) -> str | None:
+    return get_verification_metadata(note).get("collection_time")
 
 
 # -------------------- CATEGORY MATCHING --------------------
@@ -1378,11 +1411,20 @@ def my_verifications(
                 if r.status == "approved"
                 else None
             ),
-            "decision_message": (
-                "Your claim was accepted. Please collect the item at: "
-                + (collection_place_from_note(r.admin_notes) or "Contact the finder through ItemTrace to arrange collection.")
+            "collection_date": (
+                collection_date_from_note(r.admin_notes)
                 if r.status == "approved"
-                else "Your claim was rejected because the verification answer did not match."
+                else None
+            ),
+            "collection_time": (
+                collection_time_from_note(r.admin_notes)
+                if r.status == "approved"
+                else None
+            ),
+            "decision_message": (
+                "Your claim was approved. Check the collection location, date and time."
+                if r.status == "approved"
+                else "Your claim was rejected by the finder."
                 if r.status == "rejected"
                 else None
             ),
@@ -1424,6 +1466,14 @@ def owner_verifications(
             ),
             "evidence_description": r.evidence_description,
             "status": r.status,
+            "question_round": get_verification_metadata(
+                r.admin_notes
+            ).get("question_round", 0),
+
+            "answer_matches": get_verification_metadata(
+                r.admin_notes
+            ).get("answer_matches", 0),
+
             "collection_place": collection_place_from_note(r.admin_notes) if r.status == "approved" else None,
             "created_at": r.created_at.isoformat(),
         }
@@ -1433,71 +1483,7 @@ def owner_verifications(
 
 # -------------------- OWNER SETS PRIVATE QUESTION --------------------
 
-@app.post("/verifications/{verification_id}/owner-question")
-def set_owner_question(
-    verification_id: int,
-    data: OwnerQuestionRequest,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    request = db.get(VerificationRequest, verification_id)
 
-    if request is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Verification request not found",
-        )
-
-    found_item = db.get(Item, request.found_item_id)
-
-    if found_item is None or found_item.user_id != user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Only the found-item owner can set the question",
-        )
-
-    if request.status not in ("pending", "needs_more_evidence"):
-        raise HTTPException(
-            status_code=409,
-            detail="This request is not awaiting an owner question",
-        )
-
-    request.verification_question = data.verification_question.strip()
-
-    
-    # Keep a hash for verification and encrypted text for owner review.
-    normalized_answer = normalize_verification_answer(data.expected_answer)
-
-    request.claimant_answer_hash = hash_password(normalized_answer)
-    request.expected_answer_encrypted = encrypt_verification_answer(
-        data.expected_answer.strip()
-    )
-    request.claimant_answer_encrypted = None
-
-    request.owner_answer_hash = None
-    request.admin_notes = None
-    request.status = "question_set"
-    db.commit()
-
-    db.add(Notification(
-        user_id=request.claimant_user_id,
-        title="Ownership question received",
-        message=(
-            f"The found-item owner has set a private question "
-            f"for verification request #{request.id}. "
-            "Open your claims to answer it."
-        ),
-        notification_type=f"verification-question:{request.id}",
-        item_id=request.lost_item_id,
-        is_read=False,
-    ))
-    db.commit()
-
-    return {
-        "message": "Private question saved",
-        "verification_id": request.id,
-        "status": request.status,
-    }
 
 
 # -------------------- CLAIMANT ANSWERS OWNER'S QUESTION --------------------
@@ -1532,121 +1518,257 @@ def submit_claimant_answer(
     if not request.claimant_answer_hash:
         raise HTTPException(
             status_code=409,
-            detail="The owner has not set an expected answer",
+            detail="The finder has not set an expected answer",
         )
 
-    # Compare normalized answers so capitalization and extra spaces do not matter.
-    normalized_answer = normalize_verification_answer(data.claimant_answer)
+    normalized_answer = normalize_verification_answer(
+        data.claimant_answer
+    )
+
+    # Compare the answer, but NEVER automatically reject the claim.
     answer_matches = verify_password(
         normalized_answer,
         request.claimant_answer_hash,
     )
 
-    # Save only a hash of the claimant's submitted answer.
-    
-    # Save a hash for verification and encrypted text for owner review.
+    # Save the claimant's answer securely for finder review.
     request.owner_answer_hash = hash_password(normalized_answer)
+
     request.claimant_answer_encrypted = encrypt_verification_answer(
         data.claimant_answer.strip()
     )
 
+    metadata = get_verification_metadata(request.admin_notes)
+    question_round = metadata.get("question_round", 1)
+
+    # Both matching and non-matching answers go to the finder.
+    request.status = "claimant_answered"
+
+    save_verification_metadata(
+        request,
+        question_round=question_round,
+        answer_matches=answer_matches,
+    )
+
     found_item = db.get(Item, request.found_item_id)
 
-    if answer_matches:
-        # A correct answer advances the claim to the finder for a final decision.
-        request.status = "claimant_answered"
-        request.admin_notes = "CLAIMANT_ANSWER_MATCHED"
-        db.commit()
-        if found_item is not None:
-            db.add(Notification(
-                user_id=found_item.user_id,
-                title="Claimant answered correctly — your decision is needed",
-                message=(
-                    f"The claimant answered the private question correctly for claim #{request.id}. "
-                    "Open Found-item claims to accept or reject the claim. If you accept, enter where and when to collect the item."
-                ),
-                notification_type=f"verification-result:{request.id}",
-                item_id=request.found_item_id,
-                is_read=False,
-            ))
-            db.commit()
-        return {
-            "message": "Your answer was correct. The finder has been notified and must accept or reject your claim.",
-            "verification_id": request.id,
-            "status": request.status,
-        }
-
-    request.status = "rejected"
-    request.admin_notes = "The claimant's answer did not match the expected answer."
     db.commit()
-    db.add(Notification(
-        user_id=request.claimant_user_id,
-        title="Your ownership claim was rejected",
-        message=(
-            "Your claim has been rejected because the answer did not match the private verification answer."
-        ),
-        notification_type=f"verification-decision:{request.id}",
-        item_id=request.lost_item_id,
-        is_read=False,
-    ))
+
     if found_item is not None:
         db.add(Notification(
             user_id=found_item.user_id,
-            title="Claimant answer did not match",
-            message=f"The answer for claim #{request.id} did not match. The claim was rejected automatically.",
+            title="Claimant submitted a verification answer",
+            message=(
+                f"The claimant submitted an answer for verification "
+                f"request #{request.id}. Review the answer and decide "
+                "whether to approve, ask another question, or reject."
+            ),
             notification_type=f"verification-result:{request.id}",
             item_id=request.found_item_id,
             is_read=False,
         ))
-    db.commit()
+        db.commit()
+
     return {
-        "message": "The answer did not match, so the claim was rejected.",
+        "message": (
+            "Your answer has been submitted. "
+            "The finder will review it and make the next decision."
+        ),
         "verification_id": request.id,
         "status": request.status,
     }
 
 
+@app.post("/verifications/{verification_id}/owner-question")
+def set_owner_question(
+    verification_id: int,
+    data: OwnerQuestionRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    request = db.get(VerificationRequest, verification_id)
+
+    if request is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Verification request not found",
+        )
+
+    found_item = db.get(Item, request.found_item_id)
+
+    if found_item is None or found_item.user_id != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the found-item owner can set the question",
+        )
+
+    metadata = get_verification_metadata(request.admin_notes)
+    current_round = metadata.get("question_round", 0)
+
+    if request.status in ("pending", "needs_more_evidence"):
+        if current_round != 0:
+            raise HTTPException(
+                status_code=409,
+                detail="The first verification question has already been used",
+            )
+        new_round = 1
+
+    elif request.status == "claimant_answered":
+        if current_round != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="A follow-up question is not available",
+            )
+        new_round = 2
+
+    else:
+        raise HTTPException(
+            status_code=409,
+            detail="This request cannot receive another question",
+        )
+
+    request.verification_question = data.verification_question.strip()
+
+    normalized_answer = normalize_verification_answer(
+        data.expected_answer
+    )
+
+    request.claimant_answer_hash = hash_password(normalized_answer)
+
+    request.expected_answer_encrypted = encrypt_verification_answer(
+        data.expected_answer.strip()
+    )
+
+    # Clear the previous claimant answer before the new question.
+    request.claimant_answer_encrypted = None
+    request.owner_answer_hash = None
+
+    request.status = "question_set"
+
+    save_verification_metadata(
+        request,
+        question_round=new_round,
+        answer_matches=None,
+    )
+
+    db.commit()
+
+    db.add(Notification(
+        user_id=request.claimant_user_id,
+        title="New ownership verification question",
+        message=(
+            f"The finder has asked a verification question "
+            f"for claim #{request.id}. Open your claims to answer it."
+        ),
+        notification_type=f"verification-question:{request.id}",
+        item_id=request.lost_item_id,
+        is_read=False,
+    ))
+
+    db.commit()
+
+    return {
+        "message": "Private verification question saved",
+        "verification_id": request.id,
+        "question_round": new_round,
+        "status": request.status,
+    }
+
+# -------------------- OWNER APPROVES OR REJECTS CLAIM --------------------
+
 @app.post("/verifications/{verification_id}/owner-decision")
-def owner_decide_verification(
+def owner_decision(
     verification_id: int,
     data: OwnerDecisionRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     request = db.get(VerificationRequest, verification_id)
+
     if request is None:
-        raise HTTPException(status_code=404, detail="Verification request not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Verification request not found",
+        )
+
     found_item = db.get(Item, request.found_item_id)
+
     if found_item is None or found_item.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Only the found-item owner can decide this claim")
+        raise HTTPException(
+            status_code=403,
+            detail="Only the found-item owner can decide this claim",
+        )
+
     if request.status != "claimant_answered":
-        raise HTTPException(status_code=409, detail="The claim is not awaiting the finder's decision")
+        raise HTTPException(
+            status_code=409,
+            detail="The claimant must submit an answer before a final decision",
+        )
 
     if data.decision == "approved":
-        if not data.collection_place or len(data.collection_place.strip()) < 3:
-            raise HTTPException(status_code=422, detail="Enter the collection place and time")
-        place = " ".join(data.collection_place.split())
-        request.status = "approved"
-        request.admin_notes = "COLLECTION_PLACE::" + place
-        title = "Your ownership claim was accepted"
-        message = f"The finder accepted your claim. Please collect your item at: {place}"
-    else:
-        place = None
-        request.status = "rejected"
-        request.admin_notes = "The finder rejected the ownership claim."
-        title = "Your ownership claim was rejected"
-        message = "The finder reviewed your claim and rejected it. Please check your claim details or contact the finder through ItemTrace."
+        if (
+            not data.collection_place
+            or not data.collection_date
+            or not data.collection_time
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Collection place, date and time are required "
+                    "when approving a claim"
+                ),
+            )
 
-    db.commit()
+        request.status = "approved"
+
+        save_verification_metadata(
+            request,
+            collection_place=data.collection_place.strip(),
+            collection_date=data.collection_date.isoformat(),
+            collection_time=data.collection_time.isoformat(),
+        )
+
+        notification_title = "Your ownership claim was approved"
+        notification_message = (
+            f"Your claim for '{found_item.title}' was approved. "
+            "Check your claims for the collection location, date and time."
+        )
+
+    else:
+        request.status = "rejected"
+
+        save_verification_metadata(
+            request,
+            collection_place=None,
+            collection_date=None,
+            collection_time=None,
+        )
+
+        notification_title = "Your ownership claim was rejected"
+        notification_message = (
+            f"Your ownership claim for '{found_item.title}' "
+            "was rejected by the finder."
+        )
+
     db.add(Notification(
         user_id=request.claimant_user_id,
-        title=title,
-        message=message,
+        title=notification_title,
+        message=notification_message,
         notification_type=f"verification-decision:{request.id}",
         item_id=request.lost_item_id,
         is_read=False,
     ))
-    db.commit()
-    return {"message": "Claim decision saved and claimant notified.", "verification_id": request.id, "status": request.status, "collection_place": place}
 
+    db.commit()
+    db.refresh(request)
+
+    return {
+        "message": (
+            "Ownership claim approved"
+            if request.status == "approved"
+            else "Ownership claim rejected"
+        ),
+        "verification_id": request.id,
+        "status": request.status,
+    }
 
