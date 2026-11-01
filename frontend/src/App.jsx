@@ -1,4 +1,4 @@
-﻿
+
 
 
 import { useEffect, useState } from "react";
@@ -780,6 +780,7 @@ function App() {
 
       const data = await apiRequest("/verifications/mine");
 
+
       setVerificationRequests(Array.isArray(data) ? data : data.requests || []);
 
     } catch (error) {
@@ -1078,6 +1079,32 @@ const isInconclusive = request.status === "inconclusive";
             <strong>Found report ID:</strong> {request.found_item_id}
           </p>
         </div>
+        {/* Collection details visible to the claimant after approval */}
+{mode === "claimant" &&
+  request.status === "approved" && (
+    <div className="claim-decision claim-approved">
+      <h3>Collection Details</h3>
+
+      <p>
+        <strong>Collection Location:</strong>{" "}
+        {request.collection_place || "Not provided"}
+      </p>
+
+      <p>
+        <strong>Collection Date:</strong>{" "}
+        {request.collection_date || "Not provided"}
+      </p>
+
+      <p>
+        <strong>Collection Time:</strong>{" "}
+        {request.collection_time || "Not provided"}
+      </p>
+
+      <p>
+        Please collect your item at the scheduled place and time.
+      </p>
+    </div>
+  )}
 
         {request.verification_question && (
           <div className="claim-question">
@@ -1090,7 +1117,7 @@ const isInconclusive = request.status === "inconclusive";
                 {mode === "owner" &&
           (request.claimant_answer || request.expected_answer) && (
             <div className="match-item">
-              <p className="feature-number">ANSWER REVIEW — PRIVATE</p>
+              <p className="feature-number">ANSWER REVIEW � PRIVATE</p>
 
               <p>
                 <strong>Expected answer:</strong>{" "}
@@ -1116,7 +1143,7 @@ const isInconclusive = request.status === "inconclusive";
   request.question_history.length > 0 && (
     <div className="match-item">
       <p className="feature-number">
-        COMPLETE VERIFICATION HISTORY — PRIVATE
+        COMPLETE VERIFICATION HISTORY � PRIVATE
       </p>
 
       {request.question_history.map((entry) => (
@@ -1543,7 +1570,7 @@ const isInconclusive = request.status === "inconclusive";
 
               >
 
-                Report an item ↗
+                Report an item ?
 
               </button>
 
@@ -1625,7 +1652,7 @@ const isInconclusive = request.status === "inconclusive";
 
             <p>Every match is a suggestion, not proof of ownership.</p>
 
-            <p>© ItemTrace</p>
+            <p>� ItemTrace</p>
 
           </footer>
 
@@ -1797,7 +1824,7 @@ const isInconclusive = request.status === "inconclusive";
 
               <p>Tell us about something you've lost.</p>
 
-              <span>Get started ↗</span>
+              <span>Get started ?</span>
 
             </button>
 
@@ -1809,7 +1836,7 @@ const isInconclusive = request.status === "inconclusive";
 
               <p>Help someone reconnect with their belongings.</p>
 
-              <span>Get started ↗</span>
+              <span>Get started ?</span>
 
             </button>
 
@@ -1821,7 +1848,7 @@ const isInconclusive = request.status === "inconclusive";
 
               <p>View the items you've reported.</p>
 
-              <span>View reports ↗</span>
+              <span>View reports ?</span>
 
             </button>
 
@@ -1833,7 +1860,7 @@ const isInconclusive = request.status === "inconclusive";
 
               <p>Explore possible lost-and-found matches.</p>
 
-              <span>Find matches ↗</span>
+              <span>Find matches ?</span>
 
             </button>
 
@@ -1845,7 +1872,7 @@ const isInconclusive = request.status === "inconclusive";
 
               <p>Track ownership claims you've submitted.</p>
 
-              <span>View claims ↗</span>
+              <span>View claims ?</span>
 
             </button>
 
@@ -1855,7 +1882,7 @@ const isInconclusive = request.status === "inconclusive";
               <p>
                 Review and verify claims for items you've found.
               </p>
-              <span>Review requests ↗</span>
+              <span>Review requests ?</span>
             </button>
 
           </section>
@@ -1970,7 +1997,7 @@ const isInconclusive = request.status === "inconclusive";
     }}
   />
 
-  <small>JPEG, PNG, or WebP · Maximum 5 MB</small>
+  <small>JPEG, PNG, or WebP � Maximum 5 MB</small>
 </label>
 
 {photoPreview && (
@@ -2061,7 +2088,7 @@ const isInconclusive = request.status === "inconclusive";
 
             <p>Keep track of the items you've reported.</p>
 
-            <button className="secondary-button" onClick={() => go("workspace")}>← Back to workspace</button>
+            <button className="secondary-button" onClick={() => go("workspace")}>? Back to workspace</button>
 
           </section>
 
@@ -2132,7 +2159,7 @@ const isInconclusive = request.status === "inconclusive";
               className="secondary-button"
               onClick={() => go("workspace")}
             >
-              ← Back to workspace
+              ? Back to workspace
             </button>
           </section>
 
@@ -2268,8 +2295,8 @@ const isInconclusive = request.status === "inconclusive";
                           Possible item match
                         </h2>
                         <p className="match-result-subtitle">
-                          Lost report #{lost.id ?? "—"} · Found report #
-                          {found.id ?? "—"}
+                          Lost report #{lost.id ?? "�"} � Found report #
+                          {found.id ?? "�"}
                         </p>
                       </div>
 
@@ -2305,7 +2332,7 @@ const isInconclusive = request.status === "inconclusive";
                           />
                         ) : (
                           <div className="match-image-placeholder">
-                            <span aria-hidden="true">▧</span>
+                            <span aria-hidden="true">?</span>
                             <span>No photo available</span>
                           </div>
                         )}
@@ -2332,7 +2359,7 @@ const isInconclusive = request.status === "inconclusive";
                           </div>
                           <div className="match-detail-row">
                             <span>Report ID</span>
-                            <strong>#{lost.id ?? "—"}</strong>
+                            <strong>#{lost.id ?? "�"}</strong>
                           </div>
                         </div>
                       </section>
@@ -2357,7 +2384,7 @@ const isInconclusive = request.status === "inconclusive";
                           />
                         ) : (
                           <div className="match-image-placeholder">
-                            <span aria-hidden="true">▧</span>
+                            <span aria-hidden="true">?</span>
                             <span>No photo available</span>
                           </div>
                         )}
@@ -2381,7 +2408,7 @@ const isInconclusive = request.status === "inconclusive";
                           </div>
                           <div className="match-detail-row">
                             <span>Report ID</span>
-                            <strong>#{found.id ?? "—"}</strong>
+                            <strong>#{found.id ?? "�"}</strong>
                           </div>
                         </div>
                       </section>
@@ -2405,7 +2432,7 @@ const isInconclusive = request.status === "inconclusive";
                                 <span>{label}</span>
                                 <strong>
                                   {percent === null
-                                    ? "—"
+                                    ? "�"
                                     : `${percent.toFixed(1)}%`}
                                 </strong>
                               </div>
@@ -2461,7 +2488,7 @@ const isInconclusive = request.status === "inconclusive";
                         className="primary-button match-claim-button"
                         onClick={() => openClaim(match)}
                       >
-                        Claim ownership / Verify →
+                        Claim ownership / Verify ?
                       </button>
                     </footer>
                   </article>
@@ -2486,7 +2513,7 @@ const isInconclusive = request.status === "inconclusive";
               onClick={loadMatches}
               disabled={matchesLoading}
             >
-              {matchesLoading ? "Searching..." : "↻ Refresh matches"}
+              {matchesLoading ? "Searching..." : "? Refresh matches"}
             </button>
           </div>
         </main>
@@ -2569,7 +2596,7 @@ const isInconclusive = request.status === "inconclusive";
 
             <div className="notification-page-actions">
 
-              <button className="secondary-button" onClick={() => go("workspace")}>← Back to workspace</button>
+              <button className="secondary-button" onClick={() => go("workspace")}>? Back to workspace</button>
 
               <button
 
@@ -2657,7 +2684,7 @@ const isInconclusive = request.status === "inconclusive";
 
               </button>
 
-              <button className="secondary-button" onClick={() => go("workspace")}>← Back to workspace</button>
+              <button className="secondary-button" onClick={() => go("workspace")}>? Back to workspace</button>
 
             </div>
 
@@ -2751,7 +2778,7 @@ const isInconclusive = request.status === "inconclusive";
 
       <footer>
 
-        <p>ItemTrace · Helping lost items find their way home.</p>
+        <p>ItemTrace � Helping lost items find their way home.</p>
 
       </footer>
 
