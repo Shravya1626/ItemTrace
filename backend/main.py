@@ -134,8 +134,14 @@ class OwnerQuestionRequest(BaseModel):
 
 
 class OwnerDecisionRequest(BaseModel):
-    decision: str = Field(pattern="^(approved|rejected)$")
-    collection_place: str | None = Field(default=None, min_length=3, max_length=500)
+    decision: str = Field(
+        pattern="^(approved|rejected|inconclusive)$"
+    )
+    collection_place: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=500,
+    )
     collection_date: date | None = None
     collection_time: time | None = None
 
@@ -588,7 +594,18 @@ def save_verification_metadata(request, **updates):
     metadata.update(updates)
     request.admin_notes = json.dumps(metadata)
 
+def get_question_history(request) -> list:
+    metadata = get_verification_metadata(request.admin_notes)
+    history = metadata.get("question_history", [])
 
+    return history if isinstance(history, list) else []
+
+
+def save_question_history(request, history: list):
+    save_verification_metadata(
+        request,
+        question_history=history,
+    )
 def collection_place_from_note(note: str | None) -> str | None:
     return get_verification_metadata(note).get("collection_place")
 
@@ -1422,12 +1439,14 @@ def my_verifications(
                 else None
             ),
             "decision_message": (
-                "Your claim was approved. Check the collection location, date and time."
-                if r.status == "approved"
-                else "Your claim was rejected by the finder."
-                if r.status == "rejected"
-                else None
-            ),
+    "Your claim was approved. Check the collection location, date and time."
+    if r.status == "approved"
+    else "Your claim was rejected by the finder."
+    if r.status == "rejected"
+    else "The finder could not confidently verify ownership after three questions. Your claim is inconclusive."
+    if r.status == "inconclusive"
+    else None
+),
             "created_at": r.created_at.isoformat(),
         }
         for r in requests
@@ -1473,6 +1492,20 @@ def owner_verifications(
             "answer_matches": get_verification_metadata(
                 r.admin_notes
             ).get("answer_matches", 0),
+            "question_history": [
+    {
+        "round": entry.get("round"),
+        "question": entry.get("question"),
+        "expected_answer": decrypt_verification_answer(
+            entry.get("expected_answer_encrypted")
+        ),
+        "claimant_answer": decrypt_verification_answer(
+            entry.get("claimant_answer_encrypted")
+        ),
+        "answer_matches": entry.get("answer_matches"),
+    }
+    for entry in get_question_history(r)
+],
 
             "collection_place": collection_place_from_note(r.admin_notes) if r.status == "approved" else None,
             "created_at": r.created_at.isoformat(),
@@ -1525,21 +1558,42 @@ def submit_claimant_answer(
         data.claimant_answer
     )
 
-    # Compare the answer, but NEVER automatically reject the claim.
+    # Compare the answer without automatically rejecting the claim.
     answer_matches = verify_password(
         normalized_answer,
         request.claimant_answer_hash,
     )
 
-    # Save the claimant's answer securely for finder review.
-    request.owner_answer_hash = hash_password(normalized_answer)
+    metadata = get_verification_metadata(request.admin_notes)
+    question_round = metadata.get("question_round", 0)
 
-    request.claimant_answer_encrypted = encrypt_verification_answer(
+    if question_round not in (1, 2, 3):
+        raise HTTPException(
+            status_code=409,
+            detail="Invalid verification question round",
+        )
+
+    # Encrypt the claimant's answer.
+    encrypted_claimant_answer = encrypt_verification_answer(
         data.claimant_answer.strip()
     )
 
-    metadata = get_verification_metadata(request.admin_notes)
-    question_round = metadata.get("question_round", 1)
+    # Preserve the complete private question-and-answer history.
+    history = get_question_history(request)
+
+    history.append({
+        "round": question_round,
+        "question": request.verification_question,
+        "expected_answer_encrypted": request.expected_answer_encrypted,
+        "claimant_answer_encrypted": encrypted_claimant_answer,
+        "answer_matches": bool(answer_matches),
+    })
+
+    save_question_history(request, history)
+
+    # Save the current claimant answer securely.
+    request.owner_answer_hash = hash_password(normalized_answer)
+    request.claimant_answer_encrypted = encrypted_claimant_answer
 
     # Both matching and non-matching answers go to the finder.
     request.status = "claimant_answered"
@@ -1547,7 +1601,7 @@ def submit_claimant_answer(
     save_verification_metadata(
         request,
         question_round=question_round,
-        answer_matches=answer_matches,
+        answer_matches=bool(answer_matches),
     )
 
     found_item = db.get(Item, request.found_item_id)
@@ -1605,21 +1659,25 @@ def set_owner_question(
     metadata = get_verification_metadata(request.admin_notes)
     current_round = metadata.get("question_round", 0)
 
+    # First question
     if request.status in ("pending", "needs_more_evidence"):
         if current_round != 0:
             raise HTTPException(
                 status_code=409,
                 detail="The first verification question has already been used",
             )
+
         new_round = 1
 
+    # Follow-up questions
     elif request.status == "claimant_answered":
-        if current_round != 1:
+        if current_round not in (1, 2):
             raise HTTPException(
                 status_code=409,
-                detail="A follow-up question is not available",
+                detail="The maximum of three questions has been reached",
             )
-        new_round = 2
+
+        new_round = current_round + 1
 
     else:
         raise HTTPException(
@@ -1627,19 +1685,23 @@ def set_owner_question(
             detail="This request cannot receive another question",
         )
 
+    # Save the new private question.
     request.verification_question = data.verification_question.strip()
 
     normalized_answer = normalize_verification_answer(
         data.expected_answer
     )
 
+    # Store the expected answer as a hash for comparison.
     request.claimant_answer_hash = hash_password(normalized_answer)
 
+    # Store an encrypted copy for the finder to review later.
     request.expected_answer_encrypted = encrypt_verification_answer(
         data.expected_answer.strip()
     )
 
-    # Clear the previous claimant answer before the new question.
+    # Clear only the current answer fields.
+    # Previous answers remain in question_history.
     request.claimant_answer_encrypted = None
     request.owner_answer_hash = None
 
@@ -1657,8 +1719,9 @@ def set_owner_question(
         user_id=request.claimant_user_id,
         title="New ownership verification question",
         message=(
-            f"The finder has asked a verification question "
-            f"for claim #{request.id}. Open your claims to answer it."
+            f"The finder has asked verification question "
+            f"{new_round} of 3 for claim #{request.id}. "
+            "Open your claims to answer it."
         ),
         notification_type=f"verification-question:{request.id}",
         item_id=request.lost_item_id,
@@ -1705,7 +1768,20 @@ def owner_decision(
             detail="The claimant must submit an answer before a final decision",
         )
 
+    metadata = get_verification_metadata(request.admin_notes)
+    question_round = metadata.get("question_round", 0)
+
+    # Inconclusive is allowed only after all three questions.
+    if data.decision == "inconclusive" and question_round != 3:
+        raise HTTPException(
+            status_code=409,
+            detail="Inconclusive decision is allowed only after three questions",
+        )
+
+
+
     if data.decision == "approved":
+
         if (
             not data.collection_place
             or not data.collection_date
@@ -1721,6 +1797,14 @@ def owner_decision(
 
         request.status = "approved"
 
+        # Close both reports after successful ownership approval.
+        lost_item = db.get(Item, request.lost_item_id)
+
+        if lost_item is not None:
+            lost_item.status = "closed"
+
+        found_item.status = "closed"
+
         save_verification_metadata(
             request,
             collection_place=data.collection_place.strip(),
@@ -1734,7 +1818,8 @@ def owner_decision(
             "Check your claims for the collection location, date and time."
         )
 
-    else:
+    elif data.decision == "rejected":
+
         request.status = "rejected"
 
         save_verification_metadata(
@@ -1749,6 +1834,31 @@ def owner_decision(
             f"Your ownership claim for '{found_item.title}' "
             "was rejected by the finder."
         )
+
+    elif data.decision == "inconclusive":
+
+        request.status = "inconclusive"
+
+        save_verification_metadata(
+            request,
+            collection_place=None,
+            collection_date=None,
+            collection_time=None,
+        )
+
+        notification_title = "Your ownership claim is inconclusive"
+        notification_message = (
+            "The finder could not confidently verify ownership "
+            "after three questions. Your claim is now closed."
+        )
+
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid decision. Use approved, rejected, or inconclusive.",
+        )
+
+
 
     db.add(Notification(
         user_id=request.claimant_user_id,
@@ -1767,8 +1877,9 @@ def owner_decision(
             "Ownership claim approved"
             if request.status == "approved"
             else "Ownership claim rejected"
+            if request.status == "rejected"
+            else "Ownership claim marked inconclusive"
         ),
         "verification_id": request.id,
         "status": request.status,
     }
-

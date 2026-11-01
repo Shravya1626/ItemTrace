@@ -829,34 +829,48 @@ function App() {
 
 
   async function submitOwnerQuestion(id) {
-    const form = ownerQuestions[id] || {};
-    const question = (form.question || "").trim();
-    const expectedAnswer = (form.expected_answer || "").trim();
-    if (!question || !expectedAnswer) {
-      setMessage("Enter the verification question and expected answer.");
-      return;
-    }
-    setBusy(true);
-    setMessage("");
-    try {
-      const data = await apiRequest(`/verifications/${id}/owner-question`, {
-        method: "POST",
-        body: JSON.stringify({
-          verification_question: question,
-          expected_answer: expectedAnswer,
-        }),
-      });
-      setOwnerQuestions((current) => ({ ...current, [id]: { question: "", expected_answer: "" } }));
-      setMessage(data.message || "Private question saved. The claimant can now answer it.");
-      await loadOwnerVerifications();
-    } catch (error) {
-      handleApiError(error);
-    } finally {
-      setBusy(false);
-    }
+  const form = ownerQuestions[id] || {};
+  const question = (form.question || "").trim();
+  const expectedAnswer = (form.expected_answer || "").trim();
+
+
+  if (!question || !expectedAnswer) {
+    setMessage("Enter the verification question and expected answer.");
+    return;
   }
 
-  
+
+  if (question.length < 5) {
+    setMessage("The question must contain at least 5 characters.");
+    return;
+  }
+
+  setBusy(true);
+  setMessage("");
+
+  try {
+    const data = await apiRequest(`/verifications/${id}/owner-question`, {
+      method: "POST",
+      body: JSON.stringify({
+  verification_question: question,
+  expected_answer: expectedAnswer,
+}),
+    });
+
+    setOwnerQuestions((current) => ({
+  ...current,
+  [id]: { question: "", expected_answer: "" },
+}));
+
+    await loadOwnerVerifications();
+    setMessage(data.message || "Private question sent successfully.");
+  } catch (error) {
+    handleApiError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
   async function submitClaimantAnswer(id) {
     const answer = (ownerAnswers[id] || "").trim();
 
@@ -901,6 +915,18 @@ function App() {
   const collectionPlace = (details.collection_place || "").trim();
   const collectionDate = details.collection_date || "";
   const collectionTime = details.collection_time || "";
+  if (decision === "inconclusive") {
+  const request = verificationRequests.find(
+    (item) => Number(item.id) === Number(id)
+  );
+
+  if (!request || Number(request.question_round || 0) < 3) {
+    setMessage(
+      "Inconclusive decision is allowed only after three questions."
+    );
+    return;
+  }
+}
 
   if (decision === "approved") {
     if (!collectionPlace || !collectionDate || !collectionTime) {
@@ -934,6 +960,7 @@ function App() {
       }
     );
 
+    await loadOwnerVerifications();
     setMessage(data.message || "Claim decision saved.");
 
     setOwnerDecisions((current) => ({
@@ -944,8 +971,6 @@ function App() {
         collection_time: "",
       },
     }));
-
-    await loadOwnerVerifications();
   } catch (error) {
     handleApiError(error);
   } finally {
@@ -966,13 +991,23 @@ function App() {
 
 
   function renderVerificationCard(request, mode) {
+    const round = Number(request.question_round || 0);
+      const nextQuestionNumber = round + 1;
 
-    const canOwnerSetQuestion =
-      mode === "owner" &&
-      ["pending", "needs_more_evidence"].includes(request.status);
-    const canClaimantAnswer =
-      mode === "claimant" && request.status === "question_set";
-    const canOwnerDecide = mode === "owner" && request.status === "claimant_answered";
+const canOwnerSetQuestion =
+  mode === "owner" &&
+  ["pending", "claimant_answered", "needs_more_evidence"].includes(
+    request.status
+  ) &&
+  round < 3;
+
+const canClaimantAnswer =
+  mode === "claimant" && request.status === "question_set";
+
+const canOwnerDecide =
+  mode === "owner" && request.status === "claimant_answered";
+
+const isInconclusive = request.status === "inconclusive";
 
 
 
@@ -1005,6 +1040,15 @@ function App() {
     </p>
   </div>
 )}
+{isInconclusive && (
+  <div className="claim-decision claim-decision-rejected">
+    <strong>Ownership Could Not Be Verified</strong>
+    <p>
+      The finder could not confidently verify ownership after
+      three questions. This claim is now closed.
+    </p>
+  </div>
+)}
 
         {mode === "claimant" && request.status === "rejected" && (
           <div className="claim-decision claim-decision-rejected">
@@ -1017,7 +1061,7 @@ function App() {
         )}
 
         {mode === "claimant" &&
-          !["approved", "rejected"].includes(request.status) && (
+          !["approved", "rejected", "inconclusive"].includes(request.status) && (
             <div className="claim-decision">
               <strong>Current status: {statusLabel(request.status)}</strong>
               <p>
@@ -1067,6 +1111,45 @@ function App() {
               )}
             </div>
           )}
+          {mode === "owner" &&
+  Array.isArray(request.question_history) &&
+  request.question_history.length > 0 && (
+    <div className="match-item">
+      <p className="feature-number">
+        COMPLETE VERIFICATION HISTORY — PRIVATE
+      </p>
+
+      {request.question_history.map((entry) => (
+        <div key={entry.round}>
+          <p>
+            <strong>Question {entry.round}:</strong>{" "}
+            {entry.question}
+          </p>
+
+          <p>
+            <strong>Expected answer:</strong>{" "}
+            {entry.expected_answer || "Unavailable"}
+          </p>
+
+          <p>
+            <strong>Claimant's answer:</strong>{" "}
+            {entry.claimant_answer || "Not available"}
+          </p>
+
+          <p>
+            <strong>Result:</strong>{" "}
+            {entry.answer_matches === true
+              ? "Matched"
+              : entry.answer_matches === false
+                ? "Did not match"
+                : "Not evaluated"}
+          </p>
+
+          <hr />
+        </div>
+      ))}
+    </div>
+  )}
 
         {request.created_at && (
           <p className="claim-submitted-date">
@@ -1079,37 +1162,70 @@ function App() {
 
 
         {canOwnerSetQuestion && (
-          <form onSubmit={(event) => { event.preventDefault(); submitOwnerQuestion(request.id); }}>
-            <label>
-              Private question for the claimant
-              <textarea
-                value={ownerQuestions[request.id]?.question || ""}
-                onChange={(event) => setOwnerQuestions((current) => ({
-                  ...current,
-                  [request.id]: { ...current[request.id], question: event.target.value },
-                }))}
-                placeholder="Example: What unique mark is on the item?"
-                minLength={5} maxLength={500} rows={3} required
-              />
-            </label>
-            <label>
-              Expected answer (kept private)
-              <input
-                type="password" autoComplete="off"
-                value={ownerQuestions[request.id]?.expected_answer || ""}
-                onChange={(event) => setOwnerQuestions((current) => ({
-                  ...current,
-                  [request.id]: { ...current[request.id], expected_answer: event.target.value },
-                }))}
-                placeholder="Expected answer" maxLength={1000} required
-              />
-            </label>
-            <p className="match-warning">The claimant's answer is checked privately. If it matches, you will receive a notification and can accept or reject the claim yourself.</p>
-            <button className="primary-button full-width" disabled={busy}>
-              {busy ? "Saving..." : "Send private question"}
-            </button>
-          </form>
-        )}
+  <form
+    onSubmit={(event) => {
+      event.preventDefault();
+      submitOwnerQuestion(request.id)
+    }}
+  >
+    <label>
+      Private question for the claimant (Question {nextQuestionNumber} of 3)
+
+      <textarea
+        value={ownerQuestions[request.id]?.question || ""}
+        onChange={(event) =>
+          setOwnerQuestions((current) => ({
+            ...current,
+            [request.id]: {
+              ...current[request.id],
+              question: event.target.value,
+            },
+          }))
+        }
+        placeholder="Example: What unique mark is on the item?"
+        minLength={5}
+        maxLength={500}
+        rows={3}
+        required
+      />
+    </label>
+
+    <label>
+      Expected answer (kept private)
+
+      <input
+        type="password"
+        autoComplete="off"
+        value={ownerQuestions[request.id]?.expected_answer || ""}
+        onChange={(event) =>
+          setOwnerQuestions((current) => ({
+            ...current,
+            [request.id]: {
+              ...current[request.id],
+              expected_answer: event.target.value,
+            },
+          }))
+        }
+        placeholder="Expected answer"
+        maxLength={1000}
+        required
+      />
+    </label>
+
+    <p className="match-warning">
+      The claimant's answer is checked privately. If it matches, you will
+      receive a notification and can accept or reject the claim yourself.
+    </p>
+
+    <button
+      type="submit"
+      className="primary-button full-width"
+      disabled={busy}
+    >
+      {busy ? "Saving..." : "Send private question"}
+    </button>
+  </form>
+)}
 
         {canClaimantAnswer && (
           <form onSubmit={(event) => { event.preventDefault(); submitClaimantAnswer(request.id); }}>
@@ -1122,6 +1238,7 @@ function App() {
                 placeholder="Enter your answer privately" maxLength={1000} required
               />
             </label>
+
             <p className="match-warning">Your answer is checked privately. If correct, the finder will make the final decision.</p>
             <button className="primary-button full-width" disabled={busy}>
               {busy ? "Submitting..." : "Submit private answer"}
@@ -1212,6 +1329,16 @@ function App() {
       >
         Reject claim
       </button>
+      {round === 3 && (
+  <button
+    type="button"
+    className="secondary-button"
+    disabled={busy}
+    onClick={() => submitOwnerDecision(request.id, "inconclusive")}
+  >
+    Mark Inconclusive
+  </button>
+)}
     </div>
   </div>
 )}
@@ -2045,7 +2172,7 @@ function App() {
                   Number(lost.id) === selectedMatchIds.lostId &&
                   Number(found.id) === selectedMatchIds.foundId;
 
-                
+
                 const getItemImageSrc = (item) => {
                   const imageRaw =
                     item.image_url ||
@@ -2159,7 +2286,7 @@ function App() {
                           <span>LOST ITEM</span>
                         </div>
 
-                        
+
                         <h3>{lost.title || "Lost item"}</h3>
 
                         {lostImageSrc ? (
@@ -2432,7 +2559,7 @@ function App() {
               {page === "my-verifications" ? "My Claims" : "Claim Requests"}
             </h1>
 
-            
+
 
               <p>
                 {page === "my-verifications"
