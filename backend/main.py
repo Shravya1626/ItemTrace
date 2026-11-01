@@ -304,6 +304,12 @@ def create_item_report(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+        # A photo is mandatory for found-item reports.
+    if data.report_type == "found":
+        raise HTTPException(
+            status_code=422,
+            detail="A photo is required when reporting a found item.",
+        )
     item = Item(
         title=data.title.strip(),
         description=data.description.strip(),

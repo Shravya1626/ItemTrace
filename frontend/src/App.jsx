@@ -411,6 +411,13 @@ function App() {
 
  async function submitItemReport(event) {
   event.preventDefault();
+
+  // A photo is mandatory when reporting a found item.
+  if (reportType === "found" && !itemPhoto) {
+    setMessage("Please upload a photo of the found item before submitting.");
+    return;
+  }
+
   setBusy(true);
   setMessage("");
 
@@ -1682,10 +1689,11 @@ function App() {
 
               </label>
               <label>
-  Item photo (optional)
+  Item photo {reportType === "found" ? "(required)" : "(optional)"}
   <input
     type="file"
     accept="image/jpeg,image/png,image/webp"
+    required={reportType === "found"}
     onChange={(event) => {
       const file = event.target.files?.[0];
 
