@@ -1117,7 +1117,7 @@ const isInconclusive = request.status === "inconclusive";
                 {mode === "owner" &&
           (request.claimant_answer || request.expected_answer) && (
             <div className="match-item">
-              <p className="feature-number">ANSWER REVIEW — PRIVATE</p>
+              <p className="feature-number">ANSWER REVIEW â€” PRIVATE</p>
 
               <p>
                 <strong>Expected answer:</strong>{" "}
@@ -1143,7 +1143,7 @@ const isInconclusive = request.status === "inconclusive";
   request.question_history.length > 0 && (
     <div className="match-item">
       <p className="feature-number">
-        COMPLETE VERIFICATION HISTORY — PRIVATE
+        COMPLETE VERIFICATION HISTORY â€” PRIVATE
       </p>
 
       {request.question_history.map((entry) => (
@@ -1652,7 +1652,7 @@ const isInconclusive = request.status === "inconclusive";
 
             <p>Every match is a suggestion, not proof of ownership.</p>
 
-            <p>© ItemTrace</p>
+            <p>Â© ItemTrace</p>
 
           </footer>
 
@@ -1997,7 +1997,7 @@ const isInconclusive = request.status === "inconclusive";
     }}
   />
 
-  <small>JPEG, PNG, or WebP · Maximum 5 MB</small>
+  <small>JPEG, PNG, or WebP Â· Maximum 5 MB</small>
 </label>
 
 {photoPreview && (
@@ -2295,8 +2295,8 @@ const isInconclusive = request.status === "inconclusive";
                           Possible item match
                         </h2>
                         <p className="match-result-subtitle">
-                          Lost report #{lost.id ?? "—"} · Found report #
-                          {found.id ?? "—"}
+                          Lost report #{lost.id ?? "â€”"} Â· Found report #
+                          {found.id ?? "â€”"}
                         </p>
                       </div>
 
@@ -2359,7 +2359,7 @@ const isInconclusive = request.status === "inconclusive";
                           </div>
                           <div className="match-detail-row">
                             <span>Report ID</span>
-                            <strong>#{lost.id ?? "—"}</strong>
+                            <strong>#{lost.id ?? "â€”"}</strong>
                           </div>
                         </div>
                       </section>
@@ -2408,7 +2408,7 @@ const isInconclusive = request.status === "inconclusive";
                           </div>
                           <div className="match-detail-row">
                             <span>Report ID</span>
-                            <strong>#{found.id ?? "—"}</strong>
+                            <strong>#{found.id ?? "â€”"}</strong>
                           </div>
                         </div>
                       </section>
@@ -2432,7 +2432,7 @@ const isInconclusive = request.status === "inconclusive";
                                 <span>{label}</span>
                                 <strong>
                                   {percent === null
-                                    ? "—"
+                                    ? "â€”"
                                     : `${percent.toFixed(1)}%`}
                                 </strong>
                               </div>
@@ -2778,7 +2778,7 @@ const isInconclusive = request.status === "inconclusive";
 
       <footer>
 
-        <p>ItemTrace · Helping lost items find their way home.</p>
+        <p>ItemTrace Â· Helping lost items find their way home.</p>
 
       </footer>
 
