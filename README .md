@@ -499,11 +499,5 @@ the process of identifying and verifying potential item matches easier.
 -   Project: https://github.com/Shravya1626/ItemTrace
 
 ------------------------------------------------------------------------
-
-```{=html}
-<p align="center">
-```
 Made with purpose to help lost belongings find their way home.
-```{=html}
-</p>
-```
+
