@@ -31,9 +31,7 @@ for review.
 
 > **Deployment note:** The backend and database use free-tier hosting.
 > Free services may take time to wake up after inactivity, and free
-> database plans have storage-retention limitations. Do not use the
-> deployed instance as the only copy of important data.
-
+> database plans have storage-retention limitations. 
 ------------------------------------------------------------------------
 
 ## 📌 Problem Statement
